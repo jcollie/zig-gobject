@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        gnome-version: [49, 50]
+        gnome-version: [49, 50, 51]
     container:
        image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-${{ matrix.gnome-version }}
        options: --privileged
@@ -24,7 +24,8 @@ jobs:
       - name: Set up Zig
         uses: mlugg/setup-zig@v2
         with:
-          version: 0.17.0-dev.2384+ac77c23af
+          version: 0.17.0
+          cache-key: ${{ matrix.gnome-version }} # https://codeberg.org/mlugg/setup-zig/issues/18
       - name: Fix working directory permissions
         run: |
           # The container runs as root, but the working directory is created with UID/GID 1001.
@@ -58,17 +59,28 @@ jobs:
           zig build
           EOF
       - name: Configure GitHub Pages
-        if: ${{ github.ref == 'refs/heads/main' && matrix.gnome-version == 50 }}
+        if: ${{ github.ref == 'refs/heads/main' && matrix.gnome-version == 51 }}
         uses: actions/configure-pages@v5
+      - name: Checkout Zig fork for Autodoc workaround
+        # Upstream Autodoc currently has a behavior where alias declarations
+        # are presented using the name of the underlying decl:
+        # https://github.com/ziglang/zig/issues/20905
+        # This is unusable for this library, because it means all our aliased
+        # functions would be given their original C names in the documentation.
+        uses: actions/checkout@v3
+        with:
+          repository: ianprime0509/zig
+          ref: zig-gobject-0.17.0
+          path: zig-autodoc
       - name: Build docs
-        if: ${{ github.ref == 'refs/heads/main' && matrix.gnome-version == 50 }}
+        if: ${{ github.ref == 'refs/heads/main' && matrix.gnome-version == 51 }}
         run: |
           .github/workflows/flatpak-run.sh ${{ matrix.gnome-version }} <<EOF
           cd zig-out/bindings
-          zig build docs -Dautodoc-fork
+          ZIG_LIB_DIR=$GITHUB_WORKSPACE/zig-autodoc/lib zig build docs
           EOF
       - name: Upload docs artifact
-        if: ${{ github.ref == 'refs/heads/main' && matrix.gnome-version == 50 }}
+        if: ${{ github.ref == 'refs/heads/main' && matrix.gnome-version == 51 }}
         uses: actions/upload-pages-artifact@v4
         with:
           path: zig-out/bindings/zig-out/docs

@@ -420,19 +420,20 @@ pub fn defineEnum(
     if (enum_info != .@"enum" or enum_info.@"enum".tag_type != c_int) {
         @compileError("an enum type must have a tag type of c_int");
     }
-    if (enum_info.@"enum".mode != .exhaustive) {
+    if (enum_info.@"enum".mode == .nonexhaustive) {
         @compileError("an enum type must be exhaustive");
     }
 
     const n_values = enum_info.@"enum".field_names.len;
     var enum_values: [n_values + 1]gobject.EnumValue = undefined;
-    for (enum_info.@"enum".field_names, enum_info.@"enum".field_values, enum_values[0..n_values]) |field_name, field_value, *value| {
+    for (enum_info.@"enum".field_names, enum_values[0..n_values], 0..) |field, *value, i| {
         value.* = .{
-            .f_value = field_value,
-            .f_value_name = field_name,
-            .f_value_nick = field_name,
+            .f_value = enum_info.@"enum".field_values[i],
+            .f_value_name = field,
+            .f_value_nick = field,
         };
     }
+
     enum_values[n_values] = .{
         .f_value = 0,
         .f_value_name = null,
@@ -493,22 +494,23 @@ pub fn defineFlags(
     }
 
     comptime var n_values = 0;
-    for (flags_info.@"struct".field_names, flags_info.@"struct".field_types) |field_name, field_type| {
-        if (!std.mem.startsWith(u8, field_name, "_")) {
-            if (@bitSizeOf(field_type) != 1) {
-                @compileError("non-padding flags field " ++ field_name ++ " must be 1 bit");
+    const flags_info_struct = flags_info.@"struct";
+    for (flags_info_struct.field_names, 0..) |field, i| {
+        if (!std.mem.startsWith(u8, field, "_")) {
+            if (@bitSizeOf(flags_info_struct.field_types[i]) != 1) {
+                @compileError("non-padding flags field " ++ field ++ " must be 1 bit");
             }
             n_values += 1;
         }
     }
     comptime var flags_values: [n_values + 1]gobject.FlagsValue = undefined;
     var current_value = 0;
-    for (flags_info.@"struct".field_names) |field_name| {
-        if (!std.mem.startsWith(u8, field_name, "_")) {
+    for (flags_info.@"struct".field_names) |field| {
+        if (!std.mem.startsWith(u8, field, "_")) {
             flags_values[current_value] = .{
-                .f_value = 1 << @bitOffsetOf(Flags, field_name),
-                .f_value_name = field_name,
-                .f_value_nick = field_name,
+                .f_value = 1 << @bitOffsetOf(Flags, field),
+                .f_value_name = field,
+                .f_value_nick = field,
             };
             current_value += 1;
         }
@@ -1644,9 +1646,9 @@ pub fn newInstance(comptime T: type, properties: anytype) *T {
     const n_props = typeInfo.field_names.len;
     var names: [n_props][*:0]const u8 = undefined;
     var values: [n_props]gobject.Value = undefined;
-    inline for (typeInfo.field_names, 0..) |field_name, i| {
-        names[i] = field_name ++ "\x00";
-        values[i] = gobject.ext.Value.newFrom(@field(properties, field_name));
+    inline for (typeInfo.field_names, 0..) |field, i| {
+        names[i] = field ++ "\x00";
+        values[i] = gobject.ext.Value.newFrom(@field(properties, field));
     }
     defer for (&values) |*value| value.unset();
     const instance = gobject.Object.newWithProperties(T.getGObjectType(), n_props, &names, &values);

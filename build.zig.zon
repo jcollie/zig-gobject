@@ -2,7 +2,7 @@
     .name = .gobject_codegen,
     .version = "0.3.2",
     .fingerprint = 0x9edb5c54cdea7d07, // Changing this has security and trust implications.
-    .minimum_zig_version = "0.17.0-dev.2384+ac77c23af",
+    .minimum_zig_version = "0.17.0",
     .paths = .{
         "binding-overrides",
         "extensions",
@@ -15,8 +15,8 @@
     },
     .dependencies = .{
         .xml = .{
-            .url = "git+https://github.com/jcollie/zig-xml?ref=zig-0.17#69c941025fa1f10b8a111f39b2fe6e7bae292772",
-            .hash = "xml-0.2.0-ZTbP35N4AgCLKY1YU0TFz0pRvLiGWnEWAoO6Ugjk-RRE",
+            .url = "git+https://github.com/ianprime0509/zig-xml?ref=0.2.2#4beab29d68ab308af4bd12a4fc4187c24fdad0d6",
+            .hash = "xml-0.2.2-ZTbP35N4AgAN3HBgWmBp_LAQ0MIPKW17GAGMwx4DHGYK",
         },
     },
 }

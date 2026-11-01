@@ -3044,6 +3044,7 @@ fn createBuildZigSource(
         \\const target = b.standardTargetOptions(.{});
         \\const optimize = b.standardOptimizeOption(.{});
         \\
+        \\const docs_step = b.step("docs", "Generate documentation");
         \\const test_step = b.step("test", "Run tests");
         \\
         \\const compat = b.createModule(.{
@@ -3093,7 +3094,7 @@ fn createBuildZigSource(
                 \\libraries.glib2.linkTo(glib2_test_mod);
                 \\libraries.gobject2.linkTo(glib2_test_mod);
                 \\// Some deprecated thread functions require linking gthread-2.0
-                \\glib2_test_mod.linkSystemLibrary("gthread-2.0", .{ .use_pkg_config = .yes });
+                \\glib2_test_mod.linkSystemLibrary("gthread-2.0", .{ .use_pkg_config = .force });
                 \\glib2_test_mod.addImport("compat", compat);
                 \\glib2_test_mod.addImport("glib2", glib2_test_mod);
                 \\
@@ -3142,6 +3143,31 @@ fn createBuildZigSource(
         try out.print("$I.addImport($S, $I);\n", .{ module_name, module_name, module_name });
     }
 
+    // Docs
+    try out.print(
+        \\const docs_mod = b.createModule(.{
+        \\    .root_source_file = b.path("src/root/root.zig"),
+        \\    .target = target,
+        \\    .optimize = .Debug,
+        \\});
+        \\const docs_obj = b.addObject(.{
+        \\    .name = "docs",
+        \\    .root_module = docs_mod,
+        \\});
+        \\const install_docs = b.addInstallDirectory(.{
+        \\    .source_dir = docs_obj.getEmittedDocs(),
+        \\    .install_dir = .prefix,
+        \\    .install_subdir = "docs",
+        \\});
+        \\docs_step.dependOn(&install_docs.step);
+        \\
+    , .{});
+    for (repositories) |repo| {
+        const module_name = try moduleNameAlloc(allocator, repo.namespace.name, repo.namespace.version);
+        defer allocator.free(module_name);
+        try out.print("docs_mod.addImport($S, $I);\n", .{ module_name, module_name });
+    }
+
     try out.print("}\n\n", .{});
 
     try out.print("pub const libraries = struct {\n", .{});
@@ -3182,24 +3208,12 @@ fn createBuildZon(
         \\    .name = .gobject,
         \\    .version = "0.3.2",
         \\    .fingerprint = 0xca12a75aeca74b4a, // Changing this has security and trust implications.
-        \\    .minimum_zig_version = "0.16.0",
+        \\    .minimum_zig_version = "0.17.0",
         \\    .paths = .{
         \\        "build",
         \\        "src",
         \\        "build.zig",
         \\        "build.zig.zon",
-        \\    },
-        \\    .dependencies = .{
-        \\        // // Upstream Autodoc currently has a behavior where alias declarations
-        \\        // // are presented using the name of the underlying decl:
-        \\        // // https://github.com/ziglang/zig/issues/20905
-        \\        // // This is unusable for this library, because it means all our aliased
-        \\        // // functions would be given their original C names in the documentation.
-        \\        // .zig_autodoc = .{
-        \\        //     .url = "git+https://github.com/ianprime0509/zig?ref=zig-gobject#08e338bce1897fa893c721dcafa97055321aec93",
-        \\        //     .hash = "zig-0.0.0-Fp4XJMfK5Q1tetqfhp_lsaUgdwIy08LrKG6PEztKDReL",
-        \\        //     .lazy = true,
-        \\        // },
         \\    },
         \\}
         \\
@@ -3259,20 +3273,6 @@ pub fn createAbiTests(
         const import_name = try moduleNameAlloc(allocator, repo.namespace.name, repo.namespace.version);
         defer allocator.free(import_name);
 
-        {
-            const header = try createAbiTestHeader(allocator, repo);
-            defer allocator.free(header);
-            const file_name = try std.fmt.allocPrint(allocator, "{s}.abi.h", .{import_name});
-            defer allocator.free(file_name);
-            const file_path = try std.fs.path.join(allocator, &.{ output_dir_path, file_name });
-            defer allocator.free(file_path);
-            std.Io.Dir.cwd().writeFile(io, .{ .sub_path = file_path, .data = header }) catch |err| {
-                try diag.add("failed to write output header file {s}: {}", .{ file_path, err });
-                try diag.add("failed to create ABI tests for {s}-{s}", .{ repo.namespace.name, repo.namespace.version });
-                continue;
-            };
-        }
-
         const source = try createAbiTestSource(allocator, repo, import_name);
         defer allocator.free(source);
         const file_name = try std.fmt.allocPrint(allocator, "{s}.abi.zig", .{import_name});
@@ -3287,17 +3287,6 @@ pub fn createAbiTests(
     }
 }
 
-/// Returns the C header for an ABI test, including the C headers of `repo`.
-/// The test build translates it to the module the test imports as `c`.
-fn createAbiTestHeader(allocator: Allocator, repo: gir.Repository) Allocator.Error![]u8 {
-    var out: std.Io.Writer.Allocating = .init(allocator);
-    defer out.deinit();
-    for (repo.c_includes) |c_include| {
-        out.writer.print("#include <{s}>\n", .{c_include.name}) catch return error.OutOfMemory;
-    }
-    return try out.toOwnedSlice();
-}
-
 fn createAbiTestSource(
     allocator: Allocator,
     repo: gir.Repository,
@@ -3310,7 +3299,11 @@ fn createAbiTestSource(
     const pkg = try std.ascii.allocLowerString(allocator, ns.name);
     defer allocator.free(pkg);
 
-    try out.print("const c = @import(\"c\");\n", .{});
+    try out.print("const c = @cImport({\n", .{});
+    for (repo.c_includes) |c_include| {
+        try out.print("@cInclude($S);\n", .{c_include.name});
+    }
+    try out.print("});\n", .{});
     try out.print("const std = @import(\"std\");\n", .{});
     try out.print("const compat = @import(\"compat.zig\");\n", .{});
     try out.print("const $I = @import($S);\n\n", .{ pkg, import_name });
@@ -3411,20 +3404,20 @@ fn createAbiTestSource(
         \\        },
         \\        .@"fn" => |expected_fn| switch (actual_type_info) {
         \\            .@"fn" => |actual_fn| {
-        \\                try std.testing.expectEqual(expected_fn.param_types.len, actual_fn.param_types.len);
-        \\                try std.testing.expectEqual(expected_fn.attrs.@"callconv", actual_fn.attrs.@"callconv");
+        \\                try std.testing.expectEqual(expected_fn.params.len, actual_fn.params.len);
+        \\                try std.testing.expectEqual(expected_fn.calling_convention, actual_fn.calling_convention);
         \\                // The special casing of zero arguments here is because there are some
         \\                // headers (specifically in IBus) which do not properly use the (void)
         \\                // parameter list, so the function is translated as varargs even though
         \\                // it wasn't intended to be.
-        \\                try std.testing.expect(expected_fn.attrs.varargs == actual_fn.attrs.varargs or (expected_fn.attrs.varargs and expected_fn.param_types.len == 0));
+        \\                try std.testing.expect(expected_fn.is_var_args == actual_fn.is_var_args or (expected_fn.is_var_args and expected_fn.params.len == 0));
         \\                try std.testing.expect(expected_fn.return_type != null);
         \\                try std.testing.expect(actual_fn.return_type != null);
         \\                try checkCompatibility(expected_fn.return_type.?, actual_fn.return_type.?);
-        \\                inline for (expected_fn.param_types, actual_fn.param_types) |expected_param_type, actual_param_type| {
-        \\                    try std.testing.expect(expected_param_type != null);
-        \\                    try std.testing.expect(actual_param_type != null);
-        \\                    try checkCompatibility(expected_param_type.?, actual_param_type.?);
+        \\                inline for (expected_fn.params, actual_fn.params) |expected_param, actual_param| {
+        \\                    try std.testing.expect(expected_param.type != null);
+        \\                    try std.testing.expect(actual_param.type != null);
+        \\                    try checkCompatibility(expected_param.type.?, actual_param.type.?);
         \\                }
         \\            },
         \\            else => {
